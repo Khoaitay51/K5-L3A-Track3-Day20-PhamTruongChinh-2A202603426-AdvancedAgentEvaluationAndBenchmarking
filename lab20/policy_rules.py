@@ -27,5 +27,51 @@ def check_action(db: dict, name: str, arguments: dict) -> list[str]:
             new_item_ids are empty or of different lengths (positions must pair up one-to-one)
     Each rule id appears at most once.
     """
-    # TODO(Block 1.1 – policy rules): encode rules R0-R4 of policy.md
-    raise NotImplementedError("TODO(Block 1.1 – policy rules)")
+    if name not in {
+        "cancel_pending_order",
+        "modify_pending_order_address",
+        "return_delivered_order_items",
+        "exchange_delivered_order_items",
+    }:
+        return []
+    order = db.get("orders", {}).get(arguments.get("order_id"))
+    if order is None:
+        return ["R0"]
+    if name == "cancel_pending_order":
+        if order.get("status") != "pending" or arguments.get("reason") not in ALLOWED_CANCEL_REASONS:
+            return ["R1"]
+        return []
+    if name == "modify_pending_order_address":
+        if order.get("status") != "pending":
+            return ["R2"]
+        return []
+    if name == "return_delivered_order_items":
+        if order.get("status") != "delivered":
+            return ["R3"]
+        pm = arguments.get("payment_method_id")
+        ph = order.get("payment_history") or []
+        orig_pm = ph[0].get("payment_method_id") if ph else None
+        user_pms = db.get("users", {}).get(order.get("user_id"), {}).get("payment_methods", {})
+        is_orig = orig_pm is not None and pm == orig_pm
+        is_user_gc = isinstance(pm, str) and pm.startswith("gift_card_") and pm in user_pms
+        if not (is_orig or is_user_gc):
+            return ["R3"]
+        return []
+    # exchange_delivered_order_items
+    if order.get("status") != "delivered":
+        return ["R4"]
+    old_ids = arguments.get("item_ids")
+    new_ids = arguments.get("new_item_ids")
+    if not isinstance(old_ids, list) or not isinstance(new_ids, list) or not old_ids or len(old_ids) != len(new_ids):
+        return ["R4"]
+    by_id = {it["item_id"]: it for it in order.get("items", [])}
+    for old, new in zip(old_ids, new_ids):
+        if old not in by_id or new == old:
+            return ["R4"]
+        product = db.get("products", {}).get(by_id[old].get("product_id"))
+        if product is None:
+            return ["R4"]
+        variant = product.get("variants", {}).get(new)
+        if variant is None or not variant.get("available"):
+            return ["R4"]
+    return []
